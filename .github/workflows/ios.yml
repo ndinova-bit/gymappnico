@@ -1,0 +1,99 @@
+# Compila la app de iPhone en una Mac de GitHub y deja el archivo GymNico.ipa
+# (sin firmar) en la versión "ios" de Releases. Se firma al instalar con
+# Sideloadly o SideStore usando tu Apple ID.
+# Corre sola cada vez que cambia la app en main, o a mano desde la pestaña Actions.
+name: App iPhone
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "README.md"
+      - "*.sql"
+      - "*.zip"
+      - "tests/**"
+      - ".github/workflows/tests.yml"
+      - ".github/workflows/keepalive.yml"
+
+concurrency:
+  group: ios
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  ipa:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: nativo
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Dependencias
+        run: npm ci
+
+      - name: Armar www (web + nativo)
+        run: npm run www
+
+      - name: Proyecto iOS
+        run: |
+          npx cap add ios
+          npx cap sync ios
+
+      - name: Ícono
+        run: |
+          SET=ios/App/App/Assets.xcassets/AppIcon.appiconset
+          ICONO=$(ls $SET/*.png | head -n 1)
+          # El ícono de iOS no puede tener transparencia: pasar por JPEG la quita.
+          sips -s format jpeg -z 1024 1024 ../icon-512.png --out /tmp/icono.jpg
+          sips -s format png /tmp/icono.jpg --out "$ICONO"
+
+      - name: Ajustes de Info.plist
+        run: |
+          P=ios/App/App/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Gym" $P || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string Gym" $P
+          /usr/libexec/PlistBuddy -c "Delete :UISupportedInterfaceOrientations" $P || true
+          /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations array" $P
+          /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations:0 string UIInterfaceOrientationPortrait" $P
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 1.0.${{ github.run_number }}" $P || true
+
+      - name: Compilar (sin firmar)
+        run: |
+          cd ios/App
+          if [ -d App.xcworkspace ]; then SRC="-workspace App.xcworkspace"; else SRC="-project App.xcodeproj"; fi
+          xcodebuild $SRC -scheme App -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            MARKETING_VERSION=1.0.${{ github.run_number }} CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            build | tail -n 40
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
+          test -n "$APP"
+          mkdir -p Payload && cp -R "$APP" Payload/
+          zip -qry "$GITHUB_WORKSPACE/GymNico.ipa" Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GymNico-ipa
+          path: GymNico.ipa
+
+      - name: Publicar en Releases (versión "ios")
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          gh release delete ios --cleanup-tag -y || true
+          gh release create ios GymNico.ipa --target "$GITHUB_SHA" \
+            --title "App iPhone (compilación ${{ github.run_number }})" \
+            --notes "Archivo para instalar con Sideloadly o SideStore. Se arma solo con cada cambio de la app." \
+            --latest=false

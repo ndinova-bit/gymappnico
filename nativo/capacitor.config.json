@@ -1,0 +1,9 @@
+{
+  "appId": "com.gymappnico.app",
+  "appName": "Gym",
+  "webDir": "www",
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#000000"
+  }
+}

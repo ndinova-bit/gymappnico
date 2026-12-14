@@ -5,3 +5,9 @@ Thumbs.db
 .env
 .env.local
 node_modules/
+# App de iPhone: estos JSON sí van al repo; lo generado no.
+!nativo/package.json
+!nativo/package-lock.json
+!nativo/capacitor.config.json
+nativo/www/
+nativo/ios/
